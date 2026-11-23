@@ -1,0 +1,17 @@
+<htpl>
+  <!-- argv-demo — exercises the cli gadget against the REAL argv()
+       builtin (limits-clearing 2026-11-22). Run from this folder:
+         htpl run argv-demo.htpl --name Asha --count 3 --verbose pos1
+       Expected output (one JSON line):
+         {"values": {"name": "Asha", "count": 3, "verbose": true}, "positional": ["pos1"], "error": null}
+       Run with no extra args, argv() is [] and the defaults apply:
+         {"values": {"name": "anon", "count": 1, "verbose": false}, "positional": [], "error": null}
+       --port N is consumed by the CLI and never reaches argv().
+       This file is a demo program, not a test file: it prints
+       instead of asserting, so the verifier can run it in both
+       runtimes and compare stdout byte-for-byte. -->
+  <import src="gadget.htpl" />
+
+  <var name="result" value="parse_args(argv(), {name: {flag: '--name', short: '-n', type: 'string', default: 'anon'}, count: {flag: '--count', short: '-c', type: 'int', default: 1}, verbose: {flag: '--verbose', short: '-v', type: 'bool', default: false}})" />
+  <print value="json_stringify(result)" />
+</htpl>

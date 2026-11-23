@@ -1,0 +1,358 @@
+<htpl>
+  <!-- cli — command-line argument parsing (HTPL v1.0 Phase 12).
+       Self-contained: builtins only, no <import>.
+
+       ARGV: the language has an argv() builtin — the command-line
+       arguments after the script filename (htpl run app.htpl
+       --name Asha → argv() == ["--name", "Asha"]; --port N is
+       consumed by the CLI and never appears in argv(); argv() is
+       [] in eval/REPL/WASM). The one-line form is
+       parse_args(argv(), spec) — see argv-demo.htpl in this
+       folder, which does exactly that and prints the result.
+       parse_args itself still takes an EXPLICIT args array, so it
+       is also testable offline with a literal array.
+
+       Public API:
+       - parse_args(args, spec) -> object {values, positional, error}
+           spec is an object keyed by value name; each entry is an
+           object {"flag": "--name", "short": "-n",
+           "type": "string"|"int"|"bool", "default": ..., "required": true}.
+           "flag" defaults to "--" + the key when omitted; "short" and
+           "default" are optional; "type" defaults to "string".
+           Returns values (one key per spec entry, in spec order:
+           parsed value, else the default, else null), positional (the
+           non-flag arguments, in order) and error (null on success, or
+           a message string on bad input — never throws). A flag given
+           twice keeps its LAST value. "--" ends flag parsing: everything
+           after it is positional. A lone "-" is positional.
+           Long flags: --flag value, --flag=value. Short flags: -n value,
+           -n=value. Bool flags: --verbose sets true; --no-verbose sets
+           false; --verbose=true/false/1/0/yes/no/on/off also work. A
+           value that starts with "-" is treated as a missing value,
+           except a negative integer for an "int" flag. Attached short
+           values (-nAsha) are NOT supported. A spec flag literally
+           named --no-x is unreachable: the --no- negation wins.
+       - help_text(spec, prog) -> string
+           "Usage: <prog> [options]" plus one line per spec entry:
+           "  --name, -n <string> (default: \"anon\") (required)".
+           Bool flags show no <type>; entries without a default show
+           none; entries without "short" show no short form.
+
+       Ownership note (SPEC §16): strings/arrays/objects are Move
+       types, so this file never passes a bare string/array/object
+       variable to a user function and never re-uses one after a bare
+       initialisation — temporaries are re-assigned from computed
+       values only. Values are assembled as JSON text and parsed once
+       at the end (there is no builtin that sets an object key by a
+       computed name), so the returned keys are always in spec order. -->
+  <func name="parse_args" params="args, spec" returns="object">
+    <var name="keys" value="obj_keys(spec)" />
+    <var name="flag_list" value="[]" />
+    <var name="short_list" value="[]" />
+    <var name="type_list" value="[]" />
+    <var name="provided_json" value="''" />
+    <var name="seen" value="[]" />
+    <var name="positional" value="[]" />
+    <var name="err" value="null" />
+    <var name="i" value="0" />
+    <var name="n" value="len(args)" />
+    <var name="a" value="''" />
+    <var name="name" value="''" />
+    <var name="inline_val" value="null" />
+    <var name="has_inline" value="false" />
+    <var name="key" value="''" />
+    <var name="typ" value="'string'" />
+    <var name="val" value="null" />
+    <var name="raw" value="null" />
+    <var name="peek" value="''" />
+    <var name="parts" value="[]" />
+    <var name="found" value="false" />
+    <var name="is_flag" value="false" />
+    <var name="step" value="1" />
+    <var name="j" value="0" />
+    <var name="rest" value="''" />
+    <var name="low" value="''" />
+    <var name="flag_like" value="false" />
+    <var name="neg_int" value="false" />
+    <var name="d2" value="null" />
+    <var name="flag" value="''" />
+    <var name="pairs" value="''" />
+    <var name="provided" value="null" />
+    <var name="values" value="null" />
+    <var name="result" value="null" />
+    <!-- Precompute one flag/short/type per spec key, in spec order. -->
+    <for each="kk in keys">
+      <assign name="d2" value="spec[kk]" />
+      <if cond="obj_has(d2, 'flag')">
+        <assign name="flag" value="d2.flag" />
+      <else>
+        <assign name="flag" value="'--' + kk" />
+      </else>
+      </if>
+      <assign name="flag_list" value="arr_push(flag_list, flag)" />
+      <if cond="obj_has(d2, 'short')">
+        <assign name="short_list" value="arr_push(short_list, d2.short)" />
+      <else>
+        <assign name="short_list" value="arr_push(short_list, '')" />
+      </else>
+      </if>
+      <if cond="obj_has(d2, 'type')">
+        <assign name="type_list" value="arr_push(type_list, d2.type)" />
+      <else>
+        <assign name="type_list" value="arr_push(type_list, 'string')" />
+      </else>
+      </if>
+    </for>
+    <!-- Main scan. Each iteration resolves at most one flag into
+         key/typ/val (or err), then stores it below. -->
+    <while cond="i < n && err == null">
+      <assign name="a" value="args[i]" />
+      <assign name="key" value="''" />
+      <assign name="is_flag" value="false" />
+      <assign name="step" value="1" />
+      <assign name="typ" value="'string'" />
+      <assign name="name" value="''" />
+      <assign name="has_inline" value="false" />
+      <assign name="inline_val" value="null" />
+      <if cond="a == '--'">
+        <assign name="i" value="i + 1" />
+        <while cond="i < n">
+          <assign name="positional" value="arr_push(positional, args[i])" />
+          <assign name="i" value="i + 1" />
+        </while>
+        <assign name="step" value="0" />
+      <elseif cond="str_starts_with(a, '--')">
+        <assign name="name" value="'' + a" />
+        <if cond="str_contains(a, '=')">
+          <assign name="parts" value="str_split(a, '=')" />
+          <assign name="name" value="parts[0]" />
+          <assign name="inline_val" value="str_join(arr_slice(parts, 1), '=')" />
+          <assign name="has_inline" value="true" />
+        </if>
+        <if cond="str_starts_with(name, '--no-')">
+          <assign name="rest" value="str_slice(name, 5)" />
+          <assign name="found" value="false" />
+          <assign name="j" value="0" />
+          <while cond="j < len(keys) && !found">
+            <if cond="flag_list[j] == '--' + rest && type_list[j] == 'bool'">
+              <assign name="found" value="true" />
+              <assign name="key" value="keys[j]" />
+            </if>
+            <assign name="j" value="j + 1" />
+          </while>
+          <if cond="found">
+            <assign name="val" value="false" />
+            <assign name="is_flag" value="true" />
+          <else>
+            <assign name="err" value="'unknown flag: ' + name" />
+          </else>
+          </if>
+        <else>
+          <assign name="found" value="false" />
+          <assign name="j" value="0" />
+          <while cond="j < len(keys) && !found">
+            <if cond="flag_list[j] == name">
+              <assign name="found" value="true" />
+              <assign name="key" value="keys[j]" />
+              <assign name="typ" value="type_list[j]" />
+            </if>
+            <assign name="j" value="j + 1" />
+          </while>
+          <if cond="!found">
+            <assign name="err" value="'unknown flag: ' + name" />
+          </if>
+        </else>
+        </if>
+      </elseif>
+      <elseif cond="str_starts_with(a, '-') && len(a) > 1">
+        <assign name="name" value="'' + a" />
+        <if cond="str_contains(a, '=')">
+          <assign name="parts" value="str_split(a, '=')" />
+          <assign name="name" value="parts[0]" />
+          <assign name="inline_val" value="str_join(arr_slice(parts, 1), '=')" />
+          <assign name="has_inline" value="true" />
+        </if>
+        <assign name="found" value="false" />
+        <assign name="j" value="0" />
+        <while cond="j < len(keys) && !found">
+          <if cond="short_list[j] == name">
+            <assign name="found" value="true" />
+            <assign name="key" value="keys[j]" />
+            <assign name="typ" value="type_list[j]" />
+          </if>
+          <assign name="j" value="j + 1" />
+        </while>
+        <if cond="!found">
+          <assign name="err" value="'unknown flag: ' + name" />
+        </if>
+      </elseif>
+      <else>
+        <assign name="positional" value="arr_push(positional, a)" />
+      </else>
+      </if>
+      <!-- Resolve a matched flag's value (bool, or string/int from
+           the inline form or the next argument). Negated bool flags
+           already set is_flag above and skip this. -->
+      <if cond="err == null && key != '' && !is_flag">
+        <if cond="typ == 'bool'">
+          <if cond="has_inline">
+            <assign name="low" value="lower(inline_val)" />
+            <if cond="low == 'true' || low == '1' || low == 'yes' || low == 'on'">
+              <assign name="val" value="true" />
+            <elseif cond="low == 'false' || low == '0' || low == 'no' || low == 'off'">
+              <assign name="val" value="false" />
+            </elseif>
+            <else>
+              <assign name="err" value="'invalid value for ' + name + ': ' + inline_val + ' (expected true or false)'" />
+            </else>
+            </if>
+          <else>
+            <assign name="val" value="true" />
+          </else>
+          </if>
+        <else>
+          <assign name="raw" value="null" />
+          <if cond="has_inline">
+            <assign name="raw" value="'' + inline_val" />
+          <elseif cond="i + 1 >= n">
+            <assign name="err" value="'missing value for ' + name" />
+          </elseif>
+          <else>
+            <assign name="peek" value="args[i + 1]" />
+            <assign name="flag_like" value="str_starts_with(peek, '-') && len(peek) > 1" />
+            <assign name="neg_int" value="typ == 'int' && regex_match(peek, '^-?[0-9]+$')" />
+            <if cond="flag_like && !neg_int">
+              <assign name="err" value="'missing value for ' + name" />
+            <else>
+              <assign name="raw" value="'' + peek" />
+              <assign name="step" value="2" />
+            </else>
+            </if>
+          </else>
+          </if>
+          <if cond="err == null && typ == 'int'">
+            <if cond="regex_match(raw, '^-?[0-9]+$')">
+              <assign name="val" value="int(raw)" />
+            <else>
+              <assign name="err" value="'invalid value for ' + name + ': ' + raw + ' (expected an integer)'" />
+            </else>
+            </if>
+          <elseif cond="err == null">
+            <assign name="val" value="'' + raw" />
+          </elseif>
+          </if>
+        </else>
+        </if>
+        <if cond="err == null">
+          <assign name="is_flag" value="true" />
+        </if>
+      </if>
+      <!-- Store a resolved flag (as a JSON fragment; duplicate flags
+           keep the last value when the fragments are parsed below). -->
+      <if cond="err == null && is_flag">
+        <if cond="provided_json == ''">
+          <assign name="provided_json" value="json_stringify(key) + ': ' + json_stringify(val)" />
+        <else>
+          <assign name="provided_json" value="provided_json + ', ' + json_stringify(key) + ': ' + json_stringify(val)" />
+        </else>
+        </if>
+        <assign name="seen" value="arr_push(seen, key)" />
+      </if>
+      <assign name="i" value="i + step" />
+    </while>
+    <!-- Required flags that never appeared are an error. -->
+    <if cond="err == null">
+      <for each="kk in keys">
+        <assign name="d2" value="spec[kk]" />
+        <if cond="obj_has(d2, 'required') && d2.required == true && !arr_contains(seen, kk)">
+          <if cond="obj_has(d2, 'flag')">
+            <assign name="flag" value="d2.flag" />
+          <else>
+            <assign name="flag" value="'--' + kk" />
+          </else>
+          </if>
+          <assign name="err" value="'missing required flag: ' + flag" />
+        </if>
+      </for>
+    </if>
+    <!-- Assemble values in spec order: parsed value, else the spec
+         default, else null. -->
+    <if cond="err == null">
+      <assign name="provided" value="json_parse('{' + provided_json + '}')" />
+      <assign name="pairs" value="''" />
+      <for each="kk in keys">
+        <assign name="d2" value="spec[kk]" />
+        <if cond="arr_contains(seen, kk)">
+          <assign name="val" value="provided[kk]" />
+        <elseif cond="obj_has(d2, 'default')">
+          <assign name="val" value="d2.default" />
+        </elseif>
+        <else>
+          <assign name="val" value="null" />
+        </else>
+        </if>
+        <if cond="pairs == ''">
+          <assign name="pairs" value="json_stringify(kk) + ': ' + json_stringify(val)" />
+        <else>
+          <assign name="pairs" value="pairs + ', ' + json_stringify(kk) + ': ' + json_stringify(val)" />
+        </else>
+        </if>
+      </for>
+      <assign name="values" value="json_parse('{' + pairs + '}')" />
+      <assign name="result" value="{values: values, positional: positional, error: null}" />
+    <else>
+      <assign name="result" value="{values: null, positional: positional, error: err}" />
+    </else>
+    </if>
+    <return value="result" />
+  </func>
+
+  <func name="help_text" params="spec, prog" returns="string">
+    <var name="keys" value="obj_keys(spec)" />
+    <var name="out" value="'Usage: ' + prog + ' [options]\nOptions:'" />
+    <var name="d2" value="null" />
+    <var name="flag" value="''" />
+    <var name="typ" value="'string'" />
+    <var name="disp" value="''" />
+    <var name="line" value="''" />
+    <for each="kk in keys">
+      <assign name="d2" value="spec[kk]" />
+      <if cond="obj_has(d2, 'flag')">
+        <assign name="flag" value="d2.flag" />
+      <else>
+        <assign name="flag" value="'--' + kk" />
+      </else>
+      </if>
+      <assign name="line" value="'  ' + flag" />
+      <if cond="obj_has(d2, 'short')">
+        <assign name="line" value="line + ', ' + d2.short" />
+      </if>
+      <if cond="obj_has(d2, 'type')">
+        <assign name="typ" value="d2.type" />
+      <else>
+        <assign name="typ" value="'string'" />
+      </else>
+      </if>
+      <if cond="typ == 'string'">
+        <assign name="line" value="line + ' <string>'" />
+      <elseif cond="typ == 'int'">
+        <assign name="line" value="line + ' <int>'" />
+      </elseif>
+      </if>
+      <if cond="obj_has(d2, 'default')">
+        <if cond="typ == 'string'">
+          <assign name="disp" value="chr(34) + d2.default + chr(34)" />
+        <else>
+          <assign name="disp" value="str(d2.default)" />
+        </else>
+        </if>
+        <assign name="line" value="line + ' (default: ' + disp + ')'" />
+      </if>
+      <if cond="obj_has(d2, 'required') && d2.required == true">
+        <assign name="line" value="line + ' (required)'" />
+      </if>
+      <assign name="out" value="out + '\n' + line" />
+    </for>
+    <return value="out" />
+  </func>
+</htpl>

@@ -1,0 +1,6 @@
+{
+  "description": "Command-line argument parsing for HTPL programs.",
+  "main": "gadget.htpl",
+  "name": "cli",
+  "version": "0.1.0"
+}
