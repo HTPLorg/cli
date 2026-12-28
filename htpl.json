@@ -1,6 +1,7 @@
 {
   "description": "Command-line argument parsing for HTPL programs.",
+  "license": "LicenseRef-MITNC-1.0",
   "main": "gadget.htpl",
   "name": "cli",
-  "version": "0.1.0"
+  "version": "0.1.1"
 }

@@ -2,13 +2,13 @@
 
 Command-line argument parsing for HTPL programs.
 
-Official HTPL gadget. Version 0.1.0.
+Official HTPL gadget. Version 0.1.1.
 
 ## Install
 
 ```sh
 htpl pm install cli
-htpl pm install cli@0.1.0
+htpl pm install cli@0.1.1
 ```
 
 ## Usage
@@ -39,15 +39,15 @@ Expected output (one JSON line):
 
 ## Notes from the source
 
-cli — command-line argument parsing (HTPL v1.0 Phase 12).
+cli - command-line argument parsing (HTPL v1.0 Phase 12).
       Self-contained: builtins only, no <import>.
 
-      ARGV: the language has an argv() builtin — the command-line
+      ARGV: the language has an argv() builtin - the command-line
       arguments after the script filename (htpl run app.htpl
       --name Asha → argv() == ["--name", "Asha"]; --port N is
       consumed by the CLI and never appears in argv(); argv() is
       [] in eval/REPL/WASM). The one-line form is
-      parse_args(argv(), spec) — see argv-demo.htpl in this
+      parse_args(argv(), spec) - see argv-demo.htpl in this
       folder, which does exactly that and prints the result.
       parse_args itself still takes an EXPLICIT args array, so it
       is also testable offline with a literal array.
@@ -62,7 +62,7 @@ cli — command-line argument parsing (HTPL v1.0 Phase 12).
           Returns values (one key per spec entry, in spec order:
           parsed value, else the default, else null), positional (the
           non-flag arguments, in order) and error (null on success, or
-          a message string on bad input — never throws). A flag given
+          a message string on bad input - never throws). A flag given
           twice keeps its LAST value. "--" ends flag parsing: everything
           after it is positional. A lone "-" is positional.
           Long flags: --flag value, --flag=value. Short flags: -n value,
@@ -81,11 +81,11 @@ cli — command-line argument parsing (HTPL v1.0 Phase 12).
       Ownership note (SPEC §16): strings/arrays/objects are Move
       types, so this file never passes a bare string/array/object
       variable to a user function and never re-uses one after a bare
-      initialisation — temporaries are re-assigned from computed
+      initialisation - temporaries are re-assigned from computed
       values only. Values are assembled as JSON text and parsed once
       at the end (there is no builtin that sets an object key by a
       computed name), so the returned keys are always in spec order.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MITNC-1.0. See [LICENSE](LICENSE).
