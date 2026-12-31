@@ -39,7 +39,7 @@ Expected output (one JSON line):
 
 ## Notes from the source
 
-cli - command-line argument parsing (HTPL v1.0 Phase 12).
+cli - command-line argument parsing for HTPL programs.
       Self-contained: builtins only, no <import>.
 
       ARGV: the language has an argv() builtin - the command-line
@@ -78,7 +78,7 @@ cli - command-line argument parsing (HTPL v1.0 Phase 12).
           Bool flags show no <type>; entries without a default show
           none; entries without "short" show no short form.
 
-      Ownership note (SPEC §16): strings/arrays/objects are Move
+      Ownership note: strings/arrays/objects are Move
       types, so this file never passes a bare string/array/object
       variable to a user function and never re-uses one after a bare
       initialisation - temporaries are re-assigned from computed
